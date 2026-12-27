@@ -1,0 +1,11 @@
+[theme]
+base = "dark"
+primaryColor = "#35658F"
+backgroundColor = "#0A1322"
+secondaryBackgroundColor = "#13233A"
+textColor = "#EDF3FA"
+linkColor = "#8FBCE5"
+borderColor = "#2D4059"
+codeBackgroundColor = "#13233A"
+font = "sans-serif"
+baseRadius = "medium"

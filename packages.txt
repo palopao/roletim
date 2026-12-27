@@ -1,0 +1,10 @@
+tesseract-ocr
+tesseract-ocr-eng
+tesseract-ocr-por
+fonts-cabin
+fonts-lato
+fonts-croscore
+fonts-crosextra-carlito
+fonts-crosextra-caladea
+fonts-charis-sil
+fonts-dejavu-core

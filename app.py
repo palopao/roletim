@@ -1,529 +1,1054 @@
-import json
-import random
-import base64
+from __future__ import annotations
+
+import hashlib
+import html
 import io
-import os
+import json
+import math
+import re
+from pathlib import Path
+from typing import Any
 
+import pytesseract
 import streamlit as st
-from streamlit_extras.let_it_rain import rain
-from PIL import Image, ImageDraw, ImageFont
-from PIL.PngImagePlugin import PngInfo
+from PIL import Image, ImageDraw, ImageFont, ImageOps, PngImagePlugin, UnidentifiedImageError
 
-st.set_page_config(page_title="Roletim", page_icon="\U0001F3B6", layout="centered")
 
-# ---------------------------------------------------------------------------
-# Constants
-# ---------------------------------------------------------------------------
-APP_NAME = "Roletim"
-MAX_CHARS = 30
-WHEEL_HEIGHT = 520
-
-BACKGROUNDS = {
-    "Cinema escuro": "#0b0c10",
-    "Azul profundo": "#121826",
-    "Noite azul": "#0f172a",
-    "Preto azulado": "#0a0a12",
-    "Azul neon": "#0a192f",
+APP_DATA_KEY = "roletim_data"
+ITEM_LIMIT = 30
+BACKGROUND_PRESETS = {
+    "Azul meia-noite": "#101a35",
+    "Luz de cinema": "#193653",
+    "Azul petróleo": "#123b43",
+    "Indigo": "#202d56",
+    "Violeta": "#29213f",
+    "Ameixa": "#45243f",
+    "Vinho": "#4a2336",
+    "Floresta": "#183b32",
+    "Esmeralda": "#17423e",
+    "Terracota": "#63362f",
+    "Chocolate": "#493326",
+    "Carvão": "#20242d",
+    "Noite rosa": "#48233d",
+}
+POSTER_BASE_WIDTHS = {
+    "Póster": 1000,
+    "Recibo": 760,
+    "Cassete": 1200,
+    "Festival": 1100,
+    "Capa de álbum": 1200,
+    "Minimalista": 1000,
+}
+WHEEL_COLORS = ["#4c82bb", "#a9c5df", "#d9a85d", "#b56359", "#70988c", "#796c9c"]
+FONT_PATHS = {
+    "Sem serifa": (
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
+    ),
+    "Lato": ("/usr/share/fonts/truetype/lato/Lato-Regular.ttf",),
+    "Cabin": ("/usr/share/fonts/opentype/cabin/Cabin-Regular.otf",),
+    "Arimo": ("/usr/share/fonts/truetype/croscore/Arimo-Regular.ttf",),
+    "Carlito": ("/usr/share/fonts/truetype/crosextra/Carlito-Regular.ttf",),
+    "Serifada": (
+        "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+        "/usr/share/fonts/truetype/liberation2/LiberationSerif-Regular.ttf",
+    ),
+    "Caladea": ("/usr/share/fonts/truetype/crosextra/Caladea-Regular.ttf",),
+    "Charis SIL": ("/usr/share/fonts/truetype/charis/CharisSIL-Regular.ttf",),
+    "Monoespaçada": (
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+        "/usr/share/fonts/truetype/liberation2/LiberationMono-Regular.ttf",
+    ),
 }
 
-STYLES = {
-    "P\u00f3ster": "poster",
-    "Recibo": "receipt",
-    "Cassete": "cassette",
-}
 
-FONTS = [
-    ("Padr\u00e3o", None),
-    ("DejaVu Sans", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
-    ("DejaVu Sans Bold", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
-    ("Liberation Sans", "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"),
-]
-FONTS = [(name, path) for name, path in FONTS if path is None or os.path.exists(path)]
-
-# ---------------------------------------------------------------------------
-# CSS
-# ---------------------------------------------------------------------------
-st.markdown(
-    """
-    <style>
-    .block-container {padding-top: 1rem; padding-bottom: 2rem; max-width: 720px;}
-    h1, h2, h3, .stMarkdown, p, label, span {color: #e8eaf6 !important;}
-    .stApp {background: #0b0c10;}
-    .roletim-title {
-        font-size: 2.5rem; font-weight: 800; letter-spacing: 2px;
-        text-align: center; margin: 0.25rem 0 0.5rem 0;
-        background: linear-gradient(90deg, #64b5f6, #bb86fc);
-        -webkit-background-clip: text; -webkit-text-fill-color: transparent;
-    }
-    .roletim-sub {text-align: center; color: #90a4ae; margin-bottom: 1.5rem; font-size: 0.95rem;}
-    .chip-row {display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; margin: 0.4rem 0;}
-    .chip {
-        display: inline-flex; align-items: center; gap: 0.35rem;
-        background: #1f2937; border: 1px solid #374151; border-radius: 999px;
-        padding: 0.18rem 0.7rem; color: #e5e7eb; font-size: 0.9rem;
-    }
-    .chip b {color: #64b5f6;}
-    .chip-btn {
-        background: transparent; border: none; color: #ef4444; cursor: pointer;
-        font-size: 1.1rem; line-height: 1; padding: 0 0.25rem;
-    }
-    .chip-btn:hover {color: #b91c1c;}
-    .order-btn {
-        background: transparent; border: none; color: #64b5f6; cursor: pointer;
-        font-size: 1rem; padding: 0 0.35rem;
-    }
-    .order-btn:hover {color: #90caf9;}
-    .stButton > button {
-        background: #1f2937; color: #e5e7eb; border: 1px solid #374151;
-        border-radius: 8px; padding: 0.5rem 1rem; font-weight: 600;
-    }
-    .stButton > button:hover {background: #374151; border-color: #64b5f6; color: #64b5f6;}
-    .stButton > button[kind="primary"] {
-        background: #64b5f6; color: #0b0c10; border-color: #64b5f6;
-    }
-    .stButton > button[kind="primary"]:hover {background: #90caf9;}
-    .stTextInput > div > div > input {
-        background: #111827; color: #e5e7eb; border: 1px solid #374151; border-radius: 8px;
-    }
-    .stFileUploader {color: #e5e7eb;}
-    .warn {background: #7f1d1d; color: #fecaca; border: 1px dashed #991b1b;
-           border-radius: 8px; padding: 0.75rem 1rem; margin: 0.75rem 0; font-size: 0.9rem;}
-    .warn b {color: #fecaca;}
-    .ok {background: #14532d; color: #bbf7d0; border: 1px solid #16a34a;
-         border-radius: 8px; padding: 0.75rem 1rem; margin: 0.75rem 0; font-size: 0.9rem;}
-    .winner {
-        text-align: center; padding: 2rem 1rem; border-radius: 16px;
-        background: #111827; border: 2px solid #64b5f6; margin: 1rem 0;
-    }
-    .winner b {font-size: 2.2rem; color: #64b5f6; display: block; margin-top: 0.5rem;}
-    .result-big {text-align: center; font-size: 2.6rem; font-weight: 800;
-                 color: #64b5f6; margin: 1rem 0; letter-spacing: 2px;}
-    </style>
+WHEEL_COMPONENT = st.components.v2.component(
+    "roletim_wheel",
+    html="""
+        <section class="wheel-shell" aria-label="Roleta de sorteio">
+          <div class="wheel-stage">
+            <span class="wheel-pointer" aria-hidden="true"></span>
+            <canvas class="wheel-canvas" width="640" height="560"></canvas>
+          </div>
+          <button class="spin-button" type="button">Girar a roleta</button>
+          <p class="wheel-hint" aria-live="polite"></p>
+        </section>
     """,
-    unsafe_allow_html=True,
+    css="""
+        .wheel-shell {
+          color: var(--st-text-color, #eef3fb);
+          display: grid;
+          justify-items: center;
+          gap: 1rem;
+          font-family: var(--st-font, sans-serif);
+        }
+        .wheel-stage { position: relative; width: min(100%, 620px); }
+        .wheel-canvas { display: block; width: 100%; height: auto; }
+        .wheel-pointer {
+          position: absolute;
+          z-index: 1;
+          top: 0;
+          left: 50%;
+          width: 0;
+          height: 0;
+          border-left: 15px solid transparent;
+          border-right: 15px solid transparent;
+          border-top: 28px solid var(--st-primary-color, #79aee5);
+          filter: drop-shadow(0 2px 6px #0008);
+          transform: translateX(-50%);
+        }
+        .spin-button {
+          border: 0;
+          border-radius: 999px;
+          padding: .8rem 1.5rem;
+          color: #081426;
+          background: var(--st-primary-color, #79aee5);
+          font: 600 1rem var(--st-font, sans-serif);
+          cursor: pointer;
+        }
+        .spin-button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+        .spin-button:disabled { cursor: wait; opacity: .7; }
+        .wheel-hint { min-height: 1.5rem; margin: 0; color: var(--st-text-color, #eef3fb); }
+    """,
+    js="""
+        export default function (component) {
+          const { data, parentElement, setTriggerValue } = component;
+          const canvas = parentElement.querySelector(".wheel-canvas");
+          const button = parentElement.querySelector(".spin-button");
+          const hint = parentElement.querySelector(".wheel-hint");
+          if (!canvas || !button || !hint) return;
+
+          const ctx = canvas.getContext("2d");
+          const items = Array.isArray(data?.items) ? data.items.map(String) : [];
+          const colors = Array.isArray(data?.colors) ? data.colors : [];
+          const centerX = canvas.width / 2;
+          const centerY = canvas.height / 2;
+          const radius = Math.min(centerX, centerY) - 22;
+          const slice = items.length ? (Math.PI * 2) / items.length : 0;
+          let rotation = Number.isFinite(data?.rotation) ? data.rotation : 0;
+
+          function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            if (!items.length) return;
+            items.forEach((item, index) => {
+              const start = -Math.PI / 2 + rotation + index * slice;
+              ctx.beginPath();
+              ctx.moveTo(centerX, centerY);
+              ctx.arc(centerX, centerY, radius, start, start + slice);
+              ctx.closePath();
+              ctx.fillStyle = colors[index % colors.length] || "#4c82bb";
+              ctx.fill();
+              ctx.strokeStyle = "rgba(10, 20, 40, .65)";
+              ctx.lineWidth = 2;
+              ctx.stroke();
+              ctx.save();
+              ctx.translate(centerX, centerY);
+              ctx.rotate(start + slice / 2);
+              ctx.textAlign = "right";
+              ctx.textBaseline = "middle";
+              ctx.fillStyle = "#101a2d";
+              ctx.font = "600 16px system-ui, sans-serif";
+              const label = item.length > 24 ? item.slice(0, 23) + "…" : item;
+              ctx.fillText(label, radius - 18, 0, radius * .62);
+              ctx.restore();
+            });
+            ctx.beginPath();
+            ctx.arc(centerX, centerY, 29, 0, Math.PI * 2);
+            ctx.fillStyle = "#101a35";
+            ctx.fill();
+            ctx.strokeStyle = "rgba(255,255,255,.75)";
+            ctx.lineWidth = 3;
+            ctx.stroke();
+          }
+
+          canvas.setAttribute(
+            "aria-label",
+            `Roleta com ${items.length} opções: ${items.join(", ")}`
+          );
+          draw();
+          button.disabled = items.length < 1;
+          const previousWinner = Number.isInteger(data?.winner) ? data.winner : -1;
+          hint.textContent = previousWinner >= 0 && items[previousWinner]
+            ? `Resultado: ${items[previousWinner]}`
+            : items.length === 1
+              ? "Há só uma opção — a roleta vai escolher esta."
+              : "";
+          button.onclick = () => {
+            if (items.length < 1 || button.disabled) return;
+            button.disabled = true;
+            hint.textContent = "A roleta está a girar…";
+            const winner = Math.floor(Math.random() * items.length);
+            const from = rotation;
+            const fullTurn = Math.PI * 2;
+            const currentAngle = ((from % fullTurn) + fullTurn) % fullTurn;
+            const targetAngle = ((-(winner + .5) * slice % fullTurn) + fullTurn) % fullTurn;
+            const alignment = (targetAngle - currentAngle + fullTurn) % fullTurn;
+            const to = from + fullTurn * 8 + alignment;
+            const startTime = performance.now();
+            const duration = 5600;
+
+            function animate(now) {
+              const progress = Math.min(1, (now - startTime) / duration);
+              const eased = 1 - Math.pow(1 - progress, 4);
+              rotation = from + (to - from) * eased;
+              draw();
+              if (progress < 1) {
+                requestAnimationFrame(animate);
+              } else {
+                rotation = to;
+                hint.textContent = `Resultado: ${items[winner]}`;
+                button.disabled = false;
+                setTriggerValue("winner", { index: winner, rotation });
+              }
+            }
+            requestAnimationFrame(animate);
+          };
+        }
+    """,
 )
 
-# ---------------------------------------------------------------------------
-# Session state
-# ---------------------------------------------------------------------------
-def init_state():
-    ss = st.session_state
-    ss.setdefault("items", [])
-    ss.setdefault("mode", "list")  # list | wheel | image
-    ss.setdefault("winner", None)
-    ss.setdefault("winner_idx", None)
-    ss.setdefault("img_warning", None)
-    ss.setdefault("img_warning_acked", False)
-    ss.setdefault("gen_img", None)      # PIL Image
-    ss.setdefault("gen_img_bytes", None)
-    ss.setdefault("edit_bg", "Cinema escuro")
-    ss.setdefault("edit_style", "P\u00f3ster")
-    ss.setdefault("edit_font", "Padr\u00e3o")
-    ss.setdefault("edit_fg", "#e8eaf6")
-    ss.setdefault("edit_size", 40)
-    ss.setdefault("embed_data", True)
 
-init_state()
+def _initialize_state() -> None:
+    defaults: dict[str, Any] = {
+        "items": [],
+        "mode": None,
+        "winner_index": None,
+        "wheel_rotation": 0.0,
+        "animated_indices": [],
+        "ocr_warning": False,
+        "processed_upload_hash": None,
+        "upload_error": None,
+        "poster_background": "Azul meia-noite",
+        "poster_font": "Sem serifa",
+        "poster_size": 38,
+        "poster_title_size": 56,
+        "poster_text_color": "#f2eadc",
+        "poster_custom_background": "#101a35",
+        "poster_accent_color": "#d9a85d",
+        "poster_title": "A LISTA",
+        "poster_subtitle": "ESCOLHE O DESTINO",
+        "poster_alignment": "Esquerda",
+        "poster_density": "Confortável",
+        "poster_columns": 1,
+        "poster_bold": False,
+        "poster_numbering": True,
+        "poster_footer": True,
+        "poster_style": "Póster",
+    }
+    for key, value in defaults.items():
+        if key not in st.session_state:
+            st.session_state[key] = value
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-def add_item(text):
-    text = text.strip()
-    if not text:
-        return False
-    if len(text) > MAX_CHARS:
-        st.error(f"Item demasiado longo (m\u00e1ximo {MAX_CHARS} caracteres).")
-        return False
-    if text in st.session_state["items"]:
-        st.warning("Item j\u00e1 existe na lista.")
-        return False
-    st.session_state["items"].append(text)
-    return True
+    default_width = POSTER_BASE_WIDTHS.get(st.session_state["poster_style"], 1000)
+    if "poster_width" not in st.session_state:
+        st.session_state["poster_width"] = default_width
+    elif type(st.session_state["poster_width"]) is not int or not 600 <= st.session_state["poster_width"] <= 1600:
+        st.session_state["poster_width"] = default_width
 
-def remove_item(idx):
+    if st.session_state["poster_alignment"] not in {"Esquerda", "Centro", "Direita"}:
+        st.session_state["poster_alignment"] = "Esquerda"
+    if st.session_state["poster_density"] not in {"Compacto", "Confortável", "Espaçado"}:
+        st.session_state["poster_density"] = "Confortável"
+    if st.session_state["poster_columns"] not in {1, 2, 3}:
+        st.session_state["poster_columns"] = 1
+
+
+def _mark_list_changed() -> None:
+    st.session_state["winner_index"] = None
+    st.session_state["wheel_rotation"] = 0.0
+    st.session_state["ocr_warning"] = False
+
+
+def _reset_poster_width() -> None:
+    style = st.session_state["poster_style"]
+    st.session_state["poster_width"] = POSTER_BASE_WIDTHS.get(style, 1000)
+
+
+def _add_item() -> None:
+    value = str(st.session_state.get("new_item", "")).strip()
+    if value:
+        st.session_state["items"].append(value[:ITEM_LIMIT])
+        _mark_list_changed()
+    st.session_state["new_item"] = ""
+
+
+def _move_item(index: int, offset: int) -> None:
     items = st.session_state["items"]
-    if 0 <= idx < len(items):
-        items.pop(idx)
+    target = index + offset
+    if 0 <= index < len(items) and 0 <= target < len(items):
+        items[index], items[target] = items[target], items[index]
+        _mark_list_changed()
+        st.session_state["animated_indices"] = [index, target]
 
-def move_item(idx, direction):
+
+def _remove_item(index: int) -> None:
     items = st.session_state["items"]
-    if direction == "up" and idx > 0:
-        items[idx], items[idx - 1] = items[idx - 1], items[idx]
-    elif direction == "down" and idx < len(items) - 1:
-        items[idx], items[idx + 1] = items[idx + 1], items[idx]
+    if 0 <= index < len(items):
+        del items[index]
+        _mark_list_changed()
 
-def clear_items():
+
+def _clear_items() -> None:
     st.session_state["items"] = []
-    st.session_state["winner"] = None
-    st.session_state["winner_idx"] = None
-    st.session_state["mode"] = "list"
-    st.session_state["img_warning"] = None
-    st.session_state["img_warning_acked"] = False
+    st.session_state["mode"] = None
+    st.session_state["animated_indices"] = []
+    _mark_list_changed()
 
-# ---------------------------------------------------------------------------
-# Image decode / OCR
-# ---------------------------------------------------------------------------
-def _try_ocr(pil_img):
-    try:
-        import pytesseract  # type: ignore
-        txt = pytesseract.image_to_string(pil_img, lang="por+eng")
-        return txt
-    except Exception:
-        return None
 
-def decode_uploaded_image(uploaded):
-    """Returns (items, source_kind, warning).
-    source_kind: 'site' | 'ocr' | 'none'
-    """
-    pil_img = Image.open(uploaded).convert("RGB")
+def _get_font(family: str, size: int, *, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    paths = FONT_PATHS[family]
+    for path in paths:
+        candidate = Path(path)
+        if candidate.is_file():
+            if bold:
+                bold_stems = []
+                if "Regular" in candidate.stem:
+                    bold_stems.append(candidate.stem.replace("Regular", "Bold"))
+                else:
+                    bold_stems.append(f"{candidate.stem}-Bold")
+                for stem in bold_stems:
+                    bold_path = candidate.with_name(stem + candidate.suffix)
+                    if bold_path.is_file():
+                        candidate = bold_path
+                        break
+            return ImageFont.truetype(str(candidate), size=size)
+    return ImageFont.load_default(size=size)
 
-    # 1) Site-encoded data (PNG metadata)
-    meta = pil_img.info
-    raw = None
-    for key in ("roletim", "Roletim", "items", "description", "Comment"):
-        if key in meta and isinstance(meta[key], str):
-            raw = meta[key]
-            break
-    if raw is None:
-        # try textual chunks generically
-        for key, val in meta.items():
-            if isinstance(val, str) and ("roletim" in key.lower() or val.startswith("[")):
-                raw = val
+
+def _draw_wrapped(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    position: tuple[int, int],
+    font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
+    fill: str,
+    max_width: int,
+    *,
+    anchor: str = "la",
+    line_spacing: int = 8,
+) -> int:
+    x, y = position
+    lines = text.splitlines() or [""]
+    for line in lines:
+        if draw.textbbox((0, 0), line, font=font)[2] > max_width:
+            raise ValueError("O texto não cabe no cartaz com o tamanho de letra escolhido.")
+        draw.text((x, y), line, font=font, fill=fill, anchor=anchor)
+        y += font.size + line_spacing
+    return y
+
+
+def _wrap_to_width(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
+    max_width: int,
+) -> list[str]:
+    def text_width(value: str) -> int:
+        bounds = draw.textbbox((0, 0), value, font=font)
+        return bounds[2] - bounds[0]
+
+    lines: list[str] = []
+    for paragraph in text.splitlines() or [text]:
+        line = ""
+        for word in paragraph.split():
+            chunks: list[str] = []
+            chunk = ""
+            for character in word:
+                if chunk and text_width(chunk + character) > max_width:
+                    chunks.append(chunk)
+                    chunk = character
+                else:
+                    chunk += character
+            if chunk:
+                chunks.append(chunk)
+
+            for part in chunks:
+                candidate = f"{line} {part}".strip()
+                if line and text_width(candidate) > max_width:
+                    lines.append(line)
+                    line = part
+                else:
+                    line = candidate
+        lines.append(line)
+    return lines or [""]
+
+
+def create_poster(
+    items: list[str],
+    *,
+    background: str,
+    font_family: str,
+    font_size: int,
+    title_size: int = 56,
+    image_width: int | None = None,
+    text_color: str,
+    style: str,
+    accent_color: str = "#d9a85d",
+    title: str = "A LISTA",
+    subtitle: str = "ESCOLHE O DESTINO",
+    alignment: str = "Esquerda",
+    density: str = "Confortável",
+    columns: int = 1,
+    bold_text: bool = False,
+    show_numbers: bool = True,
+    show_footer: bool = True,
+) -> bytes:
+    if not items:
+        raise ValueError("Adiciona pelo menos uma opção para criar o cartaz.")
+    if not all(item and len(item) <= ITEM_LIMIT for item in items):
+        raise ValueError("Cada opção tem de ter entre 1 e 30 caracteres.")
+    if columns not in {1, 2, 3}:
+        raise ValueError("O cartaz pode ter entre 1 e 3 colunas.")
+    if image_width is not None and not 600 <= image_width <= 1600:
+        raise ValueError("A largura da imagem tem de estar entre 600 e 1600 píxeis.")
+
+    safe_size = max(18, min(int(font_size), 76))
+    safe_title_size = max(18, min(int(title_size), 120))
+    small_size = 18
+    subtitle_size = max(14, round(safe_title_size * 0.38))
+    safe_title = title.strip()[:40] or "A LISTA"
+    safe_subtitle = subtitle.strip()[:64]
+    row_spacing_options = {
+        "Compacto": 12,
+        "Confortável": 25,
+        "Espaçado": 42,
+    }
+    if density not in row_spacing_options:
+        raise ValueError("Escolhe um espaçamento válido para o cartaz.")
+    row_spacing = row_spacing_options[density]
+    width = image_width or POSTER_BASE_WIDTHS.get(style, 1000)
+    if style == "Recibo":
+        margin = 56
+        base_label_top = 220
+        min_height = 720
+    elif style == "Cassete":
+        margin = 80
+        base_label_top = 350
+        min_height = 1000
+    elif style == "Festival":
+        margin = 78
+        base_label_top = 365
+        min_height = 1400
+    elif style == "Capa de álbum":
+        margin = 100
+        base_label_top = 355
+        min_height = 1200
+    else:
+        margin = 86 if style == "Minimalista" else 72
+        base_label_top = 340 if style == "Minimalista" else 330
+        min_height = 1200
+
+    content_width = width - 2 * margin
+    image = Image.new("RGB", (width, 1), background)
+    draw = ImageDraw.Draw(image)
+    title_font = _get_font(
+        font_family,
+        safe_title_size,
+        bold=True,
+    )
+    body_font = _get_font(font_family, safe_size, bold=bold_text)
+    small_font = _get_font(font_family, small_size)
+    subtitle_font = _get_font(font_family, subtitle_size)
+    line_spacing = max(5, round(safe_size * 0.2))
+    header_gap = max(8, round(safe_title_size * 0.16))
+    footer_line_spacing = 5
+    centered_x = width // 2
+    header_alignment = "Centro" if style in {"Recibo", "Cassete", "Festival", "Capa de álbum", "Minimalista"} else alignment
+    header_x, header_anchor = {
+        "Centro": (centered_x, "ma"),
+        "Direita": (width - margin, "ra"),
+        "Esquerda": (margin, "la"),
+    }[header_alignment]
+
+    def layout_header(
+        entries: list[tuple[str, ImageFont.FreeTypeFont | ImageFont.ImageFont, str]],
+        start_y: int,
+    ) -> tuple[list[tuple[str, ImageFont.FreeTypeFont | ImageFont.ImageFont, str, int]], int]:
+        positions: list[tuple[str, ImageFont.FreeTypeFont | ImageFont.ImageFont, str, int]] = []
+        cursor = start_y
+        for text, font, fill in entries:
+            bounds = draw.textbbox((header_x, cursor), text, font=font, anchor=header_anchor)
+            positions.append((text, font, fill, cursor))
+            cursor = bounds[3] + header_gap
+        return positions, cursor - header_gap
+
+    def draw_header(
+        positions: list[tuple[str, ImageFont.FreeTypeFont | ImageFont.ImageFont, str, int]],
+    ) -> None:
+        for text, font, fill, y in positions:
+            draw.text((header_x, y), text, font=font, fill=fill, anchor=header_anchor)
+
+    def header_lines(
+        text: str,
+        font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
+        fill: str,
+    ) -> list[tuple[str, ImageFont.FreeTypeFont | ImageFont.ImageFont, str]]:
+        return [
+            (line, font, fill)
+            for line in _wrap_to_width(draw, text, font, content_width)
+        ]
+
+    option_count = f"{len(items):02d} OPÇÕES"
+    if style == "Cassete":
+        header_entries = header_lines("ROLETIM MIX", small_font, accent_color)
+        header_entries.extend(header_lines(safe_title, title_font, text_color))
+        if safe_subtitle:
+            header_entries.extend(header_lines(safe_subtitle, subtitle_font, text_color))
+        header_positions, header_bottom = layout_header(header_entries, 125)
+        cassette_bottom = header_bottom + 24
+        label_top = max(base_label_top, cassette_bottom + 78)
+    elif style == "Recibo":
+        header_entries = header_lines("ROLETIM", small_font, accent_color)
+        header_entries.extend(header_lines(safe_title, title_font, text_color))
+        if safe_subtitle:
+            header_entries.extend(header_lines(safe_subtitle, subtitle_font, text_color))
+        header_positions, header_bottom = layout_header(header_entries, 40)
+        separator_y = header_bottom + 18
+        label_top = max(base_label_top, separator_y + 28)
+    elif style == "Festival":
+        header_entries = header_lines("ROLETIM APRESENTA", small_font, accent_color)
+        header_entries.extend(header_lines(safe_title, title_font, text_color))
+        if safe_subtitle:
+            header_entries.extend(header_lines(safe_subtitle, subtitle_font, text_color))
+        header_entries.extend(header_lines(option_count, small_font, accent_color))
+        header_positions, header_bottom = layout_header(header_entries, 92)
+        label_top = max(base_label_top, header_bottom + 48)
+    elif style == "Capa de álbum":
+        header_entries = header_lines("ROLETIM  •  LADO A", small_font, accent_color)
+        header_entries.extend(header_lines(safe_title, title_font, text_color))
+        if safe_subtitle:
+            header_entries.extend(header_lines(safe_subtitle, subtitle_font, text_color))
+        header_entries.extend(header_lines(f"{len(items):02d} FAIXAS", small_font, accent_color))
+        header_positions, header_bottom = layout_header(header_entries, 105)
+        label_top = max(base_label_top, header_bottom + 42)
+    else:
+        header_entries = header_lines("ROLETIM", small_font, accent_color)
+        header_entries.extend(header_lines(safe_title, title_font, text_color))
+        if safe_subtitle:
+            header_entries.extend(header_lines(safe_subtitle, subtitle_font, text_color))
+        header_entries.extend(header_lines(option_count, small_font, accent_color))
+        header_positions, header_bottom = layout_header(header_entries, 105)
+        label_top = max(base_label_top, header_bottom + 42)
+
+    column_gap = max(24, round(safe_size * 0.45))
+    column_width = (content_width - column_gap * (columns - 1)) // columns
+    labels = [
+        f"{index:02d}. {item}" if show_numbers else item
+        for index, item in enumerate(items, start=1)
+    ]
+    wrapped_labels = [
+        _wrap_to_width(draw, label, body_font, column_width)
+        for label in labels
+    ]
+    row_count = (len(items) + columns - 1) // columns
+    row_heights = [
+        max(
+            len(wrapped_labels[index]) * (safe_size + line_spacing)
+            for index in range(row * columns, min((row + 1) * columns, len(items)))
+        )
+        + row_spacing
+        for row in range(row_count)
+    ]
+    footer_text = "FEITO COM ROLETIM  •  GUARDA A TUA LISTA"
+    footer_lines = _wrap_to_width(draw, footer_text, small_font, content_width)
+    footer_block_height = len(footer_lines) * (small_size + footer_line_spacing)
+    footer_bottom_padding = 100 if style == "Capa de álbum" else 40
+    footer_space = (
+        max(175, footer_block_height + footer_bottom_padding + 40)
+        if show_footer
+        else 100
+    )
+    height = max(min_height, label_top + sum(row_heights) + footer_space)
+    image = Image.new("RGB", (width, height), background)
+    draw = ImageDraw.Draw(image)
+
+    if style == "Cassete":
+        draw.rounded_rectangle(
+            (34, 34, width - 34, height - 34),
+            radius=44,
+            outline=accent_color,
+            width=5,
+        )
+        draw.rounded_rectangle(
+            (margin, 100, width - margin, cassette_bottom),
+            radius=24,
+            fill="#0b1428",
+            outline=accent_color,
+            width=3,
+        )
+    elif style == "Recibo":
+        draw.line((margin, separator_y, width - margin, separator_y), fill=accent_color, width=2)
+    elif style == "Festival":
+        draw.rounded_rectangle(
+            (34, 34, width - 34, height - 34),
+            radius=32,
+            outline=accent_color,
+            width=4,
+        )
+        draw.ellipse((width - 210, 65, width - 70, 205), fill=accent_color)
+        draw.ellipse((82, 245, 106, 269), fill=accent_color)
+        draw.ellipse((width - 142, 270, width - 118, 294), fill=text_color)
+    elif style == "Capa de álbum":
+        draw.rectangle((38, 38, width - 38, height - 38), outline=accent_color, width=4)
+        draw.rectangle((56, 56, width - 56, height - 56), outline=accent_color, width=1)
+    draw_header(header_positions)
+
+    y = label_top
+    for row, row_height in enumerate(row_heights):
+        for column in range(columns):
+            index = row * columns + column
+            if index >= len(items):
                 break
+            cell_left = margin + column * (column_width + column_gap)
+            if alignment == "Centro":
+                list_x, list_anchor = cell_left + column_width // 2, "ma"
+            elif alignment == "Direita":
+                list_x, list_anchor = cell_left + column_width, "ra"
+            else:
+                list_x, list_anchor = cell_left, "la"
+            _draw_wrapped(
+                draw,
+                "\n".join(wrapped_labels[index]),
+                (list_x, y),
+                body_font,
+                text_color,
+                column_width,
+                anchor=list_anchor,
+                line_spacing=line_spacing,
+            )
+            if style in {"Póster", "Recibo", "Festival", "Capa de álbum"}:
+                separator_y = y + row_height - row_spacing // 2
+                draw.line(
+                    (cell_left, separator_y, cell_left + column_width, separator_y),
+                    fill=accent_color,
+                    width=2 if style == "Festival" else 1,
+                )
+            elif style == "Cassete":
+                marker_y = y + safe_size // 2
+                draw.ellipse(
+                    (cell_left - 22, marker_y - 4, cell_left - 14, marker_y + 4),
+                    fill=accent_color,
+                )
+        y += row_height
 
-    if raw:
+    if show_footer:
+        _draw_wrapped(
+            draw,
+            "\n".join(footer_lines),
+            (centered_x, height - footer_bottom_padding - footer_block_height),
+            small_font,
+            accent_color,
+            content_width,
+            anchor="ma",
+            line_spacing=footer_line_spacing,
+        )
+    metadata = PngImagePlugin.PngInfo()
+    metadata.add_itxt(APP_DATA_KEY, json.dumps({"version": 1, "items": items}, ensure_ascii=False))
+    output = io.BytesIO()
+    image.save(output, format="PNG", pnginfo=metadata, optimize=True)
+    return output.getvalue()
+
+
+def _read_uploaded_image(raw: bytes) -> tuple[Image.Image | None, list[str] | None]:
+    try:
+        source = Image.open(io.BytesIO(raw))
+        source.load()
+    except (UnidentifiedImageError, OSError, ValueError) as exc:
+        raise ValueError("O ficheiro não parece ser uma imagem válida. Escolhe outra imagem e tenta novamente.") from exc
+
+    metadata = source.info.get(APP_DATA_KEY)
+    if metadata is not None:
         try:
-            data = json.loads(raw)
-            if isinstance(data, list) and all(isinstance(x, str) for x in data):
-                return data, "site", None
-        except Exception:
-            pass
+            payload = json.loads(metadata)
+            if payload.get("version") != 1 or not isinstance(payload.get("items"), list):
+                raise ValueError
+            decoded = [
+                value.strip()[:ITEM_LIMIT]
+                for value in payload["items"]
+                if isinstance(value, str) and value.strip()
+            ]
+        except (AttributeError, json.JSONDecodeError, TypeError, ValueError) as exc:
+            source.close()
+            raise ValueError("A imagem contém dados Roletim inválidos ou incompletos. Tenta novamente com outra imagem.") from exc
+        source.close()
+        if not decoded:
+            raise ValueError("A imagem Roletim não contém opções para recuperar.")
+        return None, decoded
 
-    # 2) OCR fallback
-    ocr_txt = _try_ocr(pil_img)
-    if ocr_txt:
-        lines = [ln.strip() for ln in ocr_txt.splitlines() if ln.strip()]
-        looks_list = len(lines) >= 2 or any(ch in ocr_txt for ch in [",", "-", "\u2022", "\n"])
-        if looks_list:
-            items = [ln for ln in lines if len(ln) <= MAX_CHARS]
-            warn = ("Texto extra\u00eddo por OCR. Pode conter erros \u2014 confira a lista antes de gerar.")
-            return items, "ocr", warn
+    try:
+        image = ImageOps.exif_transpose(source).convert("RGB")
+    except (OSError, ValueError) as exc:
+        source.close()
+        raise ValueError("Não foi possível descodificar esta imagem. Tenta novamente com outro ficheiro.") from exc
+    finally:
+        source.close()
+    return image, None
 
-    return [], "none", None
 
-# ---------------------------------------------------------------------------
-# Image generation
-# ---------------------------------------------------------------------------
-def _load_font(size, font_path):
-    if font_path and os.path.exists(font_path):
-        try:
-            return ImageFont.truetype(font_path, size)
-        except Exception:
-            pass
-    return ImageFont.load_default()
+def _items_from_ocr(text: str) -> list[str]:
+    candidates: list[str] = []
+    for line in text.splitlines():
+        cleaned = re.sub(r"^\s*(?:[-*•▪]\s*|\d{1,3}[.)]\s*)", "", line).strip()
+        if not cleaned:
+            continue
+        parts = re.split(r"\s*(?:[,;|•])\s*", cleaned)
+        candidates.extend(part.strip() for part in parts if part.strip())
+    return [item[:ITEM_LIMIT] for item in candidates if item.strip()]
 
-def generate_image(items, bg, style, fg, size, embed):
-    bg_hex = BACKGROUNDS[bg]
-    bg_rgb = tuple(int(bg_hex.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4))
-    fg_rgb = tuple(int(fg.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4))
 
-    W, H = 900, 1200
-    img = Image.new("RGB", (W, H), bg_rgb)
-    draw = ImageDraw.Draw(img)
+def _import_image(uploaded: Any) -> None:
+    raw = uploaded.getvalue()
+    fingerprint = hashlib.sha256(raw).hexdigest()
+    if fingerprint == st.session_state["processed_upload_hash"]:
+        return
+    st.session_state["processed_upload_hash"] = fingerprint
+    st.session_state["upload_error"] = None
 
-    font_path = None
-    for name, path in FONTS:
-        if name == st.session_state["edit_font"]:
-            font_path = path
-            break
-    font_title = _load_font(max(44, size + 14), font_path)
-    font_item = _load_font(size, font_path)
+    status_container = None
+    try:
+        with st.status("A descodificar a imagem…", expanded=False) as status:
+            status_container = status
+            progress = st.progress(0, text="A abrir a imagem…")
+            image, embedded_items = _read_uploaded_image(raw)
+            progress.progress(45, text="A verificar os dados da lista…")
+            if embedded_items is not None:
+                items = embedded_items
+                imported_by_ocr = False
+            else:
+                progress.progress(60, text="A tentar reconhecer texto…")
+                if image is None:
+                    raise ValueError("Não foi possível preparar a imagem para OCR.")
+                try:
+                    text = pytesseract.image_to_string(
+                        image,
+                        lang="por+eng",
+                        config="--psm 6",
+                    )
+                except pytesseract.TesseractNotFoundError as exc:
+                    raise RuntimeError(
+                        "O Tesseract OCR não está instalado neste sistema. Em Linux, instala "
+                        "`tesseract-ocr`, `tesseract-ocr-eng` e `tesseract-ocr-por` e tenta novamente."
+                    ) from exc
+                except pytesseract.TesseractError as exc:
+                    error_text = str(exc).lower()
+                    if "failed loading language" in error_text or "error opening data file" in error_text:
+                        raise RuntimeError(
+                            "O Tesseract está instalado, mas faltam os dados de idioma português/inglês. "
+                            "Instala `tesseract-ocr-eng` e `tesseract-ocr-por`."
+                        ) from exc
+                    raise RuntimeError(
+                        "O OCR não conseguiu ler esta imagem. Tenta uma imagem mais nítida e com texto bem separado."
+                    ) from exc
+                finally:
+                    image.close()
+                items = _items_from_ocr(text)
+                imported_by_ocr = True
+                if not items:
+                    raise ValueError(
+                        "Não foi encontrado texto útil para formar uma lista. Tenta uma imagem mais nítida com nomes ou títulos separados."
+                    )
 
-    style_key = STYLES[style]
+            st.session_state["items"] = items
+            st.session_state["winner_index"] = None
+            st.session_state["ocr_warning"] = imported_by_ocr
+            progress.progress(100, text="Lista recuperada.")
+            status.update(label="Lista recuperada", state="complete")
+    except (ValueError, RuntimeError) as exc:
+        if status_container is not None:
+            status_container.update(label="Não foi possível descodificar a imagem", state="error")
+        st.session_state["upload_error"] = str(exc)
 
-    if style_key == "poster":
-        # decorative rings
-        for r in (300, 220, 140):
-            draw.ellipse([W // 2 - r, H // 2 - 300 - r, W // 2 + r, H // 2 - 300 + r],
-                         outline=tuple(min(255, c + 40) for c in bg_rgb), width=3)
-        draw.text((W // 2, 150), APP_NAME, font=font_title, fill=fg_rgb, anchor="mm")
-        draw.text((W // 2, 260), "Sorteio", font=font_item, fill=(100, 181, 246), anchor="mm")
-        y = 420
-        gap = size + 18
-        for it in items:
-            draw.text((W // 2, y), it, font=font_item, fill=fg_rgb, anchor="mm")
-            y += gap
-    elif style_key == "receipt":
-        draw.rectangle([60, 100, W - 60, H - 100], outline=(60, 60, 80), width=2)
-        draw.text((W // 2, 140), APP_NAME, font=font_title, fill=fg_rgb, anchor="mm")
-        draw.line([100, 210, W - 100, 210], fill=(60, 60, 80), width=2)
-        y = 250
-        for it in items:
-            draw.text((100, y), "> " + it, font=font_item, fill=fg_rgb)
-            y += size + 14
-    else:  # cassette
-        draw.rectangle([80, 400, W - 80, 800], fill=(25, 25, 40), outline=(70, 70, 100), width=3)
-        draw.ellipse([140, 460, 260, 580], outline=(70, 70, 100), width=4)
-        draw.ellipse([640, 460, 760, 580], outline=(70, 70, 100), width=4)
-        draw.text((W // 2, 300), APP_NAME, font=font_title, fill=fg_rgb, anchor="mm")
-        draw.text((W // 2, 920), "MIX: " + "  |  ".join(items[:6]), font=font_item, fill=fg_rgb, anchor="mm")
 
-    # Hidden data embed in PNG metadata
-    if embed and items:
-        meta = PngInfo()
-        meta.add_text("roletim", json.dumps(items, ensure_ascii=False))
-    else:
-        meta = None
+def _retry_upload() -> None:
+    st.session_state["processed_upload_hash"] = None
+    st.session_state["upload_error"] = None
 
-    buf = io.BytesIO()
-    img.save(buf, format="PNG", pnginfo=meta)
-    buf.seek(0)
-    return Image.open(buf), buf.getvalue()
 
-# ---------------------------------------------------------------------------
-# Wheel HTML/JS
-# ---------------------------------------------------------------------------
-def wheel_html(items, winner_idx):
-    items_json = json.dumps(items, ensure_ascii=False)
-    n = len(items)
-    winner = winner_idx if winner_idx is not None else -1
-    tmpl = r'''
-    <div style="background:#0b0c10;padding:1rem;border-radius:12px;text-align:center;">
-      <canvas id="wheel" width="{WHEEL_HEIGHT}" height="{WHEEL_HEIGHT}" style="background:#111827;border:2px solid #64b5f6;border-radius:50%;box-shadow:0 0 40px rgba(100,181,246,0.35);max-width:100%;"></canvas>
-      <div id="result" style="margin-top:1rem;font-weight:800;color:#64b5f6;font-size:1.5rem;display:none;"></div>
-    </div>
-    <script>
-    (function(){{
-      const cvs = document.getElementById('wheel');
-      const ctx = cvs.getContext('2d');
-      const res = document.getElementById('result');
-      const cx = cvs.width / 2, cy = cvs.height / 2, R = cvs.width / 2 - 20;
-      const items = {ITEMS_JSON};
-      const winner = {WINNER};
-      const n = items.length;
-      const colors = ['#64b5f6','#bb86fc','#4fc3f7','#9575cd','#4db6ac','#ff8a65','#aed581','#ffd54f'];
-      let angle = -Math.PI / 2;
-      let spinning = false;
+def _draw_item_editor(items: list[str]) -> None:
+    title_col, clear_col = st.columns([3, 1], vertical_alignment="center")
+    title_col.subheader("As tuas opções")
+    clear_col.button(
+        "Apagar todas",
+        icon=":material/delete_sweep:",
+        help="Apagar todas as opções da lista",
+        key="clear_items",
+        on_click=_clear_items,
+        width="stretch",
+    )
+    st.caption(f"{len(items)} {'opção' if len(items) == 1 else 'opções'} · máximo de {ITEM_LIMIT} caracteres por opção")
+    animated_indices = [
+        index
+        for index in st.session_state["animated_indices"]
+        if 0 <= index < len(items)
+    ]
+    if animated_indices:
+        selectors = ", ".join(f".st-key-item-row-{index}" for index in animated_indices)
+        st.html(
+            f"""
+            <style>
+            @keyframes roletim-row-swap {{
+              0% {{ transform: translateY(0); outline: 1px solid transparent; }}
+              45% {{ transform: translateY(-5px); outline: 1px solid var(--st-primary-color); }}
+              100% {{ transform: translateY(0); outline: 1px solid transparent; }}
+            }}
+            {selectors} {{ animation: roletim-row-swap 460ms ease-out; }}
+            @media (prefers-reduced-motion: reduce) {{
+              {selectors} {{ animation: none; }}
+            }}
+            </style>
+            """
+        )
+    for index, item in enumerate(items):
+        with st.container(border=True, key=f"item-row-{index}"):
+            name_col, up_col, down_col, delete_col = st.columns([8, 1, 1, 1], vertical_alignment="center")
+            name_col.markdown(f"**{index + 1:02d}**　{html.escape(item)}")
+            up_col.button(
+                "",
+                icon=":material/arrow_upward:",
+                key=f"move_up_{index}",
+                help="Mover para cima",
+                disabled=index == 0,
+                on_click=_move_item,
+                args=(index, -1),
+                width="stretch",
+            )
+            down_col.button(
+                "",
+                icon=":material/arrow_downward:",
+                key=f"move_down_{index}",
+                help="Mover para baixo",
+                disabled=index == len(items) - 1,
+                on_click=_move_item,
+                args=(index, 1),
+                width="stretch",
+            )
+            delete_col.button(
+                "",
+                icon=":material/delete:",
+                key=f"delete_{index}",
+                help="Apagar opção",
+                on_click=_remove_item,
+                args=(index,),
+                width="stretch",
+            )
+    if animated_indices:
+        st.session_state["animated_indices"] = []
 
-      function draw(a){{
-        ctx.clearRect(0,0,cvs.width,cvs.height);
-        const slice = 2 * Math.PI / n;
-        for (let i = 0; i < n; i++){{
-          const sa = a + i * slice;
-          ctx.beginPath();
-          ctx.moveTo(cx, cy);
-          ctx.arc(cx, cy, R, sa, sa + slice);
-          ctx.closePath();
-          ctx.fillStyle = colors[i % colors.length];
-          ctx.fill();
-          ctx.lineWidth = 2; ctx.strokeStyle = '#0b0c10'; ctx.stroke();
-          const ma = sa + slice / 2;
-          const tx = cx + Math.cos(ma) * (R * 0.62);
-          const ty = cy + Math.sin(ma) * (R * 0.62);
-          ctx.save();
-          ctx.translate(tx, ty);
-          ctx.rotate(ma + (ma > Math.PI / 2 && ma < 3 * Math.PI / 2 ? Math.PI : 0));
-          ctx.fillStyle = '#0b0c10'; ctx.font = 'bold 17px sans-serif'; ctx.textAlign = 'center';
-          ctx.fillText(items[i], 0, 0);
-          ctx.restore();
-        }}
-        ctx.beginPath();
-        ctx.moveTo(cx, 16);
-        ctx.lineTo(cx - 14, 46);
-        ctx.lineTo(cx + 14, 46);
-        ctx.closePath();
-        ctx.fillStyle = '#ff4d4d'; ctx.fill();
-        ctx.strokeStyle = '#0b0c10'; ctx.lineWidth = 2; ctx.stroke();
-      }}
 
-      function spin(){{
-        if (spinning) return;
-        spinning = true;
-        res.style.display = 'none';
-        const targetAngle = (-Math.PI / 2) - ((winner + 0.5) * (2 * Math.PI / n));
-        const extraRotations = 5 * 2 * Math.PI;
-        const dir = Math.random() > 0.5 ? 1 : -1;
-        const total = dir * extraRotations + (targetAngle - angle);
-        const duration = 3600;
-        const start = performance.now();
-        const startAngle = angle;
-        function ease(t){ return t < 0.5 ? 8 * t * t * t * t : 1 - Math.pow(-2 * t + 2, 4) / 2; }
-        function frame(now){{
-          const t = Math.min((now - start) / duration, 1);
-          angle = startAngle + total * ease(t);
-          draw(angle);
-          if (t < 1){{ requestAnimationFrame(frame); }}
-          else{{
-            spinning = false;
-            res.textContent = items[winner];
-            res.style.display = 'block';
-          }}
-        }}
-        requestAnimationFrame(frame);
-      }}
-      draw(angle);
-      window.spinWheel = spin;
-    }})();
-    </script>
-    '''
-    return tmpl.replace("{WHEEL_HEIGHT}", str(WHEEL_HEIGHT)).replace("{ITEMS_JSON}", items_json).replace("{WINNER}", str(winner))
+def _render_wheel(items: list[str]) -> None:
+    st.subheader("Deixa o acaso escolher")
+    result = WHEEL_COMPONENT(
+        key="roletim-wheel",
+        data={
+            "items": items,
+            "colors": WHEEL_COLORS,
+            "rotation": st.session_state["wheel_rotation"],
+            "winner": st.session_state["winner_index"],
+        },
+        on_winner_change=lambda: None,
+    )
+    spin_result = result.winner
+    if isinstance(spin_result, dict):
+        winner_index = spin_result.get("index")
+        rotation = spin_result.get("rotation")
+        if (
+            isinstance(winner_index, int)
+            and 0 <= winner_index < len(items)
+            and isinstance(rotation, (int, float))
+            and math.isfinite(rotation)
+        ):
+            st.session_state["winner_index"] = winner_index
+            st.session_state["wheel_rotation"] = float(rotation)
+            st.rerun()
 
-# ---------------------------------------------------------------------------
-# UI
-# ---------------------------------------------------------------------------
-st.markdown(f'<div class="roletim-title">{APP_NAME}</div>', unsafe_allow_html=True)
-st.markdown('<div class="roletim-sub">Roleta de sorteios \u2014 sem base de dados, apenas na mem\u00f3ria da sess\u00e3o.</div>', unsafe_allow_html=True)
+    winner_index = st.session_state["winner_index"]
+    if winner_index is not None and 0 <= winner_index < len(items):
+        st.success(f"A escolha é: **{items[winner_index]}**", icon=":material/celebration:")
+        if st.button("Remover o vencedor", icon=":material/delete:", width="stretch"):
+            _remove_item(winner_index)
+            st.rerun()
 
-# --- Add item row ---
-col_txt, col_btn = st.columns([4, 1])
-with col_txt:
-    new_item = st.text_input("Adicionar item (m\u00e1x. 30 car.)", key="new_item",
-                             placeholder="Digite um nome/t\u00edtulo...")
-with col_btn:
-    st.write("")
-    upload = st.file_uploader("Inserir imagem", type=["png", "jpg", "jpeg", "webp"], key="uploader",
-                              label_visibility="collapsed")
 
-# progress indicator while decoding
-if upload is not None and st.session_state.get("_decoding") is not True:
-    st.session_state["_decoding"] = True
-    st.rerun()
+def _render_poster(items: list[str]) -> None:
+    st.subheader("O teu cartaz")
+    with st.expander("Personalizar cartaz", expanded=True):
+        title_col, subtitle_col = st.columns(2)
+        title_col.text_input("Título principal", key="poster_title", max_chars=40)
+        subtitle_col.text_input("Linha complementar", key="poster_subtitle", max_chars=64)
 
-if st.session_state.get("_decoding"):
-    up = st.session_state.get("_pending_upload")
-    if up is None:
-        up = upload
-    with st.spinner("A descodificar a imagem..."):
-        items, kind, warn = decode_uploaded_image(up)
-    st.session_state["_decoding"] = False
-    st.session_state["_pending_upload"] = None
-    st.session_state["uploader"] = None
-    if kind == "site":
-        st.session_state["items"] = items
-        st.session_state["mode"] = "list"
-        st.session_state["img_warning"] = None
-        st.session_state["img_warning_acked"] = False
-        st.success("Lista carregada da imagem (fonte de verdade).")
-    elif kind == "ocr":
-        st.session_state["items"] = items
-        st.session_state["mode"] = "list"
-        st.session_state["img_warning"] = warn
-        st.session_state["img_warning_acked"] = False
-        st.warning("Lista extra\u00edda por OCR \u2014 confira antes de gerar.")
-    else:
-        st.error("N\u00e3o foi poss\u00edvel extrair itens \u00fateis da imagem. Tente outra imagem.")
-    st.rerun()
+        palette_col, font_col, style_col = st.columns(3)
+        background_choice = palette_col.selectbox(
+            "Fundo",
+            [*BACKGROUND_PRESETS, "Personalizada"],
+            key="poster_background",
+        )
+        font_col.selectbox("Tipo de letra", list(FONT_PATHS), key="poster_font")
+        style_col.selectbox(
+            "Estilo",
+            ["Póster", "Recibo", "Cassete", "Festival", "Capa de álbum", "Minimalista"],
+            key="poster_style",
+            on_change=_reset_poster_width,
+            help="Ao mudar de estilo, a largura volta ao valor predefinido desse estilo.",
+        )
+        background = (
+            st.color_picker("Cor de fundo personalizada", key="poster_custom_background")
+            if background_choice == "Personalizada"
+            else BACKGROUND_PRESETS[background_choice]
+        )
 
-# add from text input
-if new_item:
-    if add_item(new_item):
-        st.session_state["new_item"] = ""
-        st.rerun()
+        size_col, title_size_col, width_col = st.columns(3, vertical_alignment="bottom")
+        size_col.slider("Tamanho do texto", 20, 60, key="poster_size")
+        title_size_col.slider("Tamanho do título", 24, 120, key="poster_title_size")
+        width_col.slider("Largura da imagem (px)", 600, 1600, step=20, key="poster_width")
 
-# --- OCR warning banner ---
-if st.session_state["img_warning"] and not st.session_state["img_warning_acked"]:
-    st.markdown('<div class="warn">\u26a0 ' + st.session_state["img_warning"] +
-                " Pode confirmar/editando a lista abaixo. Clique para fechar.</div>",
-                unsafe_allow_html=True)
-    if st.button("Fechar aviso", key="ack_warn"):
-        st.session_state["img_warning_acked"] = True
-        st.rerun()
+        text_col, accent_col = st.columns(2, vertical_alignment="bottom")
+        text_col.color_picker("Cor do texto", key="poster_text_color")
+        accent_col.color_picker("Cor de destaque", key="poster_accent_color")
 
-# --- Chips list ---
-if st.session_state["items"]:
-    st.markdown("**Itens:**")
-    for i, it in enumerate(st.session_state["items"]):
-        c1, c2, c3, c4 = st.columns([4, 0.5, 0.5, 0.5])
-        with c1:
-            st.markdown(f'<div class="chip" style="padding:0.2rem 0.8rem;"><b>{i + 1}.</b> {it}</div>', unsafe_allow_html=True)
-        with c2:
-            if st.button("\u00d7", key=f"del_{i}", help="Apagar"):
-                remove_item(i)
+        alignment_col, density_col, columns_col = st.columns(3)
+        alignment_col.segmented_control(
+            "Alinhamento da lista",
+            ["Esquerda", "Centro", "Direita"],
+            key="poster_alignment",
+            required=True,
+        )
+        density_col.segmented_control(
+            "Espaçamento",
+            ["Compacto", "Confortável", "Espaçado"],
+            key="poster_density",
+            required=True,
+        )
+        columns_col.segmented_control(
+            "Nº de colunas",
+            [1, 2, 3],
+            key="poster_columns",
+            required=True,
+        )
+        bold_col, numbers_col, footer_col = st.columns(3)
+        bold_col.toggle("Texto a negrito", key="poster_bold")
+        numbers_col.toggle("Mostrar numeração", key="poster_numbering")
+        footer_col.toggle("Mostrar assinatura", key="poster_footer")
+
+    poster = create_poster(
+        items,
+        background=background,
+        font_family=st.session_state["poster_font"],
+        font_size=st.session_state["poster_size"],
+        title_size=st.session_state["poster_title_size"],
+        image_width=st.session_state["poster_width"],
+        text_color=st.session_state["poster_text_color"],
+        style=st.session_state["poster_style"],
+        accent_color=st.session_state["poster_accent_color"],
+        title=st.session_state["poster_title"],
+        subtitle=st.session_state["poster_subtitle"],
+        alignment=st.session_state["poster_alignment"],
+        density=st.session_state["poster_density"],
+        columns=st.session_state["poster_columns"],
+        bold_text=st.session_state["poster_bold"],
+        show_numbers=st.session_state["poster_numbering"],
+        show_footer=st.session_state["poster_footer"],
+    )
+    st.image(
+        poster,
+        caption="Pré-visualização do cartaz com os dados Roletim embutidos no PNG.",
+        width="stretch",
+        alt=f"Cartaz {st.session_state['poster_style'].lower()} com {len(items)} opções da lista.",
+    )
+    st.download_button(
+        "Transferir imagem",
+        data=poster,
+        file_name="roletim-lista.png",
+        mime="image/png",
+        icon=":material/download:",
+        type="primary",
+    )
+    st.caption(
+        "A lista fica guardada nos metadados do PNG. Compressões fortes ou conversões em redes sociais podem remover estes dados."
+    )
+
+
+def main() -> None:
+    st.set_page_config(
+        page_title="Roletim",
+        page_icon=":material/casino:",
+        layout="centered",
+    )
+    _initialize_state()
+
+    st.title("Roletim", icon=":material/casino:")
+    st.caption("Põe as opções na roda. O acaso trata do resto.")
+
+    input_col, upload_col = st.columns([3, 1], vertical_alignment="bottom")
+    input_col.text_input(
+        "Adicionar uma opção",
+        key="new_item",
+        max_chars=ITEM_LIMIT,
+        placeholder="Ex.: Ir à praia",
+        on_change=_add_item,
+    )
+    with upload_col:
+        with st.popover("Inserir imagem", icon=":material/add_photo_alternate:", width="stretch"):
+            st.file_uploader(
+                "Escolher uma imagem",
+                type=["png", "jpg", "jpeg", "webp"],
+                key="list_image_upload",
+                help="Recupera os dados de um PNG Roletim ou tenta ler uma lista por OCR.",
+            )
+
+    uploaded = st.session_state.get("list_image_upload")
+    if uploaded is not None:
+        _import_image(uploaded)
+
+    if st.session_state["upload_error"]:
+        st.error(st.session_state["upload_error"], title="Não foi possível ler a imagem")
+        st.button(
+            "Tentar novamente",
+            icon=":material/replay:",
+            on_click=_retry_upload,
+            key="retry_upload",
+        )
+
+    if st.session_state["ocr_warning"]:
+        with st.container(border=True):
+            st.warning(
+                "A lista foi extraída por OCR e pode conter erros. Confirma os nomes e a ordem.",
+                title="Confirma a leitura da imagem",
+            )
+            confirm_col, dismiss_col = st.columns(2)
+            if confirm_col.button("Confirmar lista", icon=":material/check:", key="confirm_ocr"):
+                st.session_state["ocr_warning"] = False
                 st.rerun()
-        with c3:
-            if st.button("\u2191", key=f"up_{i}"):
-                move_item(i, "up"); st.rerun()
-        with c4:
-            if st.button("\u2193", key=f"down_{i}"):
-                move_item(i, "down"); st.rerun()
+            if dismiss_col.button("Fechar aviso", icon=":material/close:", key="dismiss_ocr"):
+                st.session_state["ocr_warning"] = False
+                st.rerun()
 
-    st.divider()
-    b1, b2 = st.columns(2)
-    with b1:
-        if st.button("Gerar roleta", key="btn_wheel", use_container_width=True, type="primary"):
+    items = st.session_state["items"]
+    if items:
+        _draw_item_editor(items)
+        wheel_col, poster_col = st.columns(2)
+        if wheel_col.button(
+            "Gerar roleta",
+            icon=":material/casino:",
+            type="primary",
+            key="choose_wheel",
+            width="stretch",
+        ):
             st.session_state["mode"] = "wheel"
-            st.session_state["winner_idx"] = random.randrange(len(st.session_state["items"]))
-            st.session_state["winner"] = st.session_state["items"][st.session_state["winner_idx"]]
-            st.rerun()
-    with b2:
-        if st.button("Gerar imagem", key="btn_img", use_container_width=True):
-            st.session_state["mode"] = "image"
-            st.rerun()
-else:
-    st.info("Adicione pelo menos um item para desbloquear a roleta e a gera\u00e7\u00e3o de imagem.")
+            st.session_state["winner_index"] = None
+        if poster_col.button(
+            "Gerar imagem",
+            icon=":material/image:",
+            key="choose_poster",
+            width="stretch",
+        ):
+            st.session_state["mode"] = "poster"
 
-# ============================ WHEEL ============================
-if st.session_state["mode"] == "wheel" and st.session_state["items"]:
-    st.markdown("### Roleta")
-    st.components.v1.html(wheel_html(st.session_state["items"], st.session_state["winner_idx"]),
-                          height=WHEEL_HEIGHT + 80, width=WHEEL_HEIGHT)
-    col_r, col_rem = st.columns(2)
-    with col_r:
-        if st.button("Rodar outra vez", key="btn_spin_again"):
-            st.session_state["winner_idx"] = random.randrange(len(st.session_state["items"]))
-            st.session_state["winner"] = st.session_state["items"][st.session_state["winner_idx"]]
-            rain(emoji="\U0001F3B6", font_size=30, falling_speed=5, animation_length=1)
-            st.rerun()
-    with col_rem:
-        if st.button("Remover item", key="btn_remove_winner"):
-            remove_item(st.session_state["winner_idx"])
-            st.session_state["winner"] = None
-            st.session_state["winner_idx"] = None
-            st.session_state["mode"] = "list"
-            st.rerun()
-    st.markdown(f'<div class="result-big">Vencedor: {st.session_state["winner"]}</div>', unsafe_allow_html=True)
+        if st.session_state["mode"] == "wheel":
+            _render_wheel(items)
+        elif st.session_state["mode"] == "poster":
+            _render_poster(items)
+    else:
+        st.info("Adiciona a primeira opção acima para começar a tua lista.", icon=":material/lightbulb:")
 
-# ============================ IMAGE ============================
-if st.session_state["mode"] == "image" and st.session_state["items"]:
-    st.markdown("### Pr\u00e9-visualiza\u00e7\u00e3o da imagem")
-    ec1, ec2, ec3, ec4 = st.columns(4)
-    with ec1:
-        st.session_state["edit_bg"] = st.selectbox("Fundo", list(BACKGROUNDS.keys()),
-                                                   index=list(BACKGROUNDS.keys()).index(st.session_state["edit_bg"]))
-    with ec2:
-        st.session_state["edit_style"] = st.selectbox("Estilo", list(STYLES.keys()),
-                                                      index=list(STYLES.keys()).index(st.session_state["edit_style"]))
-    with ec3:
-        font_names = [n for n, _ in FONTS]
-        st.session_state["edit_font"] = st.selectbox("Tipo de letra", font_names,
-                                                     index=font_names.index(st.session_state["edit_font"]))
-    with ec4:
-        st.session_state["edit_size"] = st.slider("Tamanho", 24, 80, st.session_state["edit_size"])
 
-    fc1, fc2 = st.columns(2)
-    with fc1:
-        st.session_state["edit_fg"] = st.color_picker("Cor do texto", st.session_state["edit_fg"])
-    with fc2:
-        st.session_state["embed_data"] = st.checkbox("Embutir dados da lista", value=st.session_state["embed_data"],
-                                                     help="Metadados discreto na PNG. Compress\u00e3o forte pode afetar a leitura.")
-
-    if st.button("Gerar/atualizar pr\u00e9-visualiza\u00e7\u00e3o", key="btn_gen_img"):
-        img, bts = generate_image(st.session_state["items"], st.session_state["edit_bg"],
-                                  st.session_state["edit_style"], st.session_state["edit_fg"],
-                                  st.session_state["edit_size"], st.session_state["embed_data"])
-        st.session_state["gen_img"] = img
-        st.session_state["gen_img_bytes"] = bts
-        st.rerun()
-
-    if st.session_state["gen_img_bytes"] is not None:
-        st.image(st.session_state["gen_img_bytes"], caption="Pr\u00e9-visualiza\u00e7\u00e3o", use_container_width=True)
-        st.download_button("Transferir imagem", data=st.session_state["gen_img_bytes"],
-                           file_name="roletim.png", mime="image/png", key="btn_download")
-
-    st.divider()
-    if st.button("Voltar \u00e0 lista", key="btn_back_list"):
-        st.session_state["mode"] = "list"
-        st.rerun()
-
-st.markdown('<div class="roletim-sub">Estado apenas em st.session_state. Ao recarregar, a lista \u00e9 resetada.</div>', unsafe_allow_html=True)
+if __name__ == "__main__":
+    main()
