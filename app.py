@@ -69,8 +69,8 @@ WHEEL_COMPONENT = st.components.v2.component(
             <span class="wheel-pointer" aria-hidden="true"></span>
             <canvas class="wheel-canvas" width="640" height="560"></canvas>
           </div>
+          <div class="wheel-legend" id="wheel-legend" aria-label="Legenda da roleta"></div>
           <button class="spin-button" type="button">Girar a roleta</button>
-          <p class="wheel-hint" aria-live="polite"></p>
         </section>
     """,
     css="""
@@ -107,15 +107,13 @@ WHEEL_COMPONENT = st.components.v2.component(
         }
         .spin-button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
         .spin-button:disabled { cursor: wait; opacity: .7; }
-        .wheel-hint { min-height: 1.5rem; margin: 0; color: var(--st-text-color, #eef3fb); }
     """,
     js="""
         export default function (component) {
           const { data, parentElement, setTriggerValue } = component;
           const canvas = parentElement.querySelector(".wheel-canvas");
           const button = parentElement.querySelector(".spin-button");
-          const hint = parentElement.querySelector(".wheel-hint");
-          if (!canvas || !button || !hint) return;
+          if (!canvas || !button) return;
 
           const ctx = canvas.getContext("2d");
           const items = Array.isArray(data?.items) ? data.items.map(String) : [];
@@ -167,15 +165,9 @@ WHEEL_COMPONENT = st.components.v2.component(
           draw();
           button.disabled = items.length < 1;
           const previousWinner = Number.isInteger(data?.winner) ? data.winner : -1;
-          hint.textContent = previousWinner >= 0 && items[previousWinner]
-            ? `Resultado: ${items[previousWinner]}`
-            : items.length === 1
-              ? "Há só uma opção — a roleta vai escolher esta."
-              : "";
           button.onclick = () => {
             if (items.length < 1 || button.disabled) return;
             button.disabled = true;
-            hint.textContent = "A roleta está a girar…";
             const winner = Math.floor(Math.random() * items.length);
             const from = rotation;
             const fullTurn = Math.PI * 2;
@@ -195,7 +187,6 @@ WHEEL_COMPONENT = st.components.v2.component(
                 requestAnimationFrame(animate);
               } else {
                 rotation = to;
-                hint.textContent = `Resultado: ${items[winner]}`;
                 button.disabled = false;
                 setTriggerValue("winner", { index: winner, rotation });
               }
@@ -216,6 +207,7 @@ def _initialize_state() -> None:
         "animated_indices": [],
         "ocr_warning": False,
         "processed_upload_hash": None,
+        "upload_widget_version": 0,
         "upload_error": None,
         "poster_background": "Azul meia-noite",
         "poster_font": "Sem serifa",
@@ -285,13 +277,27 @@ def _remove_item(index: int) -> None:
     if 0 <= index < len(items):
         del items[index]
         _mark_list_changed()
+        if not items:
+            _reset_image_upload()
+
+
+def _reset_image_upload() -> None:
+    st.session_state["processed_upload_hash"] = None
+    st.session_state["upload_widget_version"] += 1
+    st.session_state["upload_error"] = None
 
 
 def _clear_items() -> None:
     st.session_state["items"] = []
     st.session_state["mode"] = None
     st.session_state["animated_indices"] = []
+    _reset_image_upload()
+    st.session_state["ocr_warning"] = False
     _mark_list_changed()
+
+
+def _dismiss_ocr_warning() -> None:
+    st.session_state["ocr_warning"] = False
 
 
 def _get_font(family: str, size: int, *, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
@@ -861,10 +867,12 @@ def _render_wheel(items: list[str]) -> None:
 
     winner_index = st.session_state["winner_index"]
     if winner_index is not None and 0 <= winner_index < len(items):
-        st.success(f"A escolha é: **{items[winner_index]}**", icon=":material/celebration:")
-        if st.button("Remover o vencedor", icon=":material/delete:", width="stretch"):
-            _remove_item(winner_index)
-            st.rerun()
+        _, center_col, _ = st.columns([1, 2, 1])
+        with center_col:
+            st.success(f"A escolha é: **{items[winner_index]}**", icon=":material/celebration:")
+            if st.button("Remover o vencedor da lista", icon=":material/delete:", width="stretch"):
+                _remove_item(winner_index)
+                st.rerun()
 
 
 def _render_poster(items: list[str]) -> None:
@@ -974,9 +982,14 @@ def main() -> None:
     _initialize_state()
 
     st.title("Roletim", icon=":material/casino:")
-    st.caption("Põe as opções na roda. O acaso trata do resto.")
+    st.caption("Cria uma lista, gira a roleta ou guarda-a.")
 
-    input_col, upload_col = st.columns([3, 1], vertical_alignment="bottom")
+    input_col, or_col, upload_col = st.columns(
+        [3, 0.15, 1.5],
+        gap="xsmall",
+        vertical_alignment="bottom",
+        wrap=True,
+    )
     input_col.text_input(
         "Adicionar uma opção",
         key="new_item",
@@ -984,16 +997,18 @@ def main() -> None:
         placeholder="Ex.: Ir à praia",
         on_change=_add_item,
     )
+    or_col.caption("ou")
     with upload_col:
         with st.popover("Inserir imagem", icon=":material/add_photo_alternate:", width="stretch"):
             st.file_uploader(
                 "Escolher uma imagem",
                 type=["png", "jpg", "jpeg", "webp"],
-                key="list_image_upload",
+                key=f"list_image_upload_{st.session_state['upload_widget_version']}",
                 help="Recupera os dados de um PNG Roletim ou tenta ler uma lista por OCR.",
             )
 
-    uploaded = st.session_state.get("list_image_upload")
+    upload_key = f"list_image_upload_{st.session_state['upload_widget_version']}"
+    uploaded = st.session_state.get(upload_key)
     if uploaded is not None:
         _import_image(uploaded)
 
@@ -1007,18 +1022,31 @@ def main() -> None:
         )
 
     if st.session_state["ocr_warning"]:
-        with st.container(border=True):
+        with st.container(key="ocr_warning_panel"):
             st.warning(
-                "A lista foi extraída por OCR e pode conter erros. Confirma os nomes e a ordem.",
+                "A leitura por OCR pode conter erros. Revê os nomes e a ordem da lista.",
                 title="Confirma a leitura da imagem",
             )
-            confirm_col, dismiss_col = st.columns(2)
-            if confirm_col.button("Confirmar lista", icon=":material/check:", key="confirm_ocr"):
-                st.session_state["ocr_warning"] = False
-                st.rerun()
-            if dismiss_col.button("Fechar aviso", icon=":material/close:", key="dismiss_ocr"):
-                st.session_state["ocr_warning"] = False
-                st.rerun()
+            st.button(
+                "",
+                icon=":material/close:",
+                help="Fechar aviso",
+                key="dismiss_ocr",
+                on_click=_dismiss_ocr_warning,
+            )
+        st.html(
+            """
+            <style>
+            .st-key-ocr_warning_panel { position: relative; }
+            .st-key-dismiss_ocr {
+              position: absolute;
+              top: 0.25rem;
+              right: 0.25rem;
+              z-index: 1;
+            }
+            </style>
+            """
+        )
 
     items = st.session_state["items"]
     if items:
