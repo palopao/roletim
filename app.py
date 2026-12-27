@@ -54,7 +54,6 @@ FONT_PATHS = {
         "/usr/share/fonts/truetype/liberation2/LiberationSerif-Regular.ttf",
     ),
     "Caladea": ("/usr/share/fonts/truetype/crosextra/Caladea-Regular.ttf",),
-    "Charis SIL": ("/usr/share/fonts/truetype/charis/CharisSIL-Regular.ttf",),
     "Monoespaçada": (
         "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
         "/usr/share/fonts/truetype/liberation2/LiberationMono-Regular.ttf",

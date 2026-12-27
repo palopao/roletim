@@ -6,5 +6,4 @@ fonts-lato
 fonts-croscore
 fonts-crosextra-carlito
 fonts-crosextra-caladea
-fonts-charis-sil
 fonts-dejavu-core
