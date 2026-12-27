@@ -769,16 +769,21 @@ def _retry_upload() -> None:
 
 
 def _draw_item_editor(items: list[str]) -> None:
-    title_col, clear_col = st.columns([3, 1], vertical_alignment="center")
-    title_col.subheader("As tuas opções")
-    clear_col.button(
-        "Apagar todas",
-        icon=":material/delete_sweep:",
-        help="Apagar todas as opções da lista",
-        key="clear_items",
-        on_click=_clear_items,
-        width="stretch",
-    )
+    with st.container(
+        horizontal=True,
+        horizontal_alignment="distribute",
+        vertical_alignment="center",
+        wrap=False,
+    ):
+        st.subheader("As tuas opções")
+        st.button(
+            "Apagar todas",
+            icon=":material/delete_sweep:",
+            help="Apagar todas as opções da lista",
+            key="clear_items",
+            on_click=_clear_items,
+            size="small",
+        )
     st.caption(f"{len(items)} {'opção' if len(items) == 1 else 'opções'} · máximo de {ITEM_LIMIT} caracteres por opção")
     animated_indices = [
         index
@@ -804,37 +809,43 @@ def _draw_item_editor(items: list[str]) -> None:
         )
     for index, item in enumerate(items):
         with st.container(border=True, key=f"item-row-{index}"):
-            name_col, up_col, down_col, delete_col = st.columns([8, 1, 1, 1], vertical_alignment="center")
+            name_col, actions_col = st.columns([4, 1], vertical_alignment="center")
             name_col.markdown(f"**{index + 1:02d}**　{html.escape(item)}")
-            up_col.button(
-                "",
-                icon=":material/arrow_upward:",
-                key=f"move_up_{index}",
-                help="Mover para cima",
-                disabled=index == 0,
-                on_click=_move_item,
-                args=(index, -1),
-                width="stretch",
-            )
-            down_col.button(
-                "",
-                icon=":material/arrow_downward:",
-                key=f"move_down_{index}",
-                help="Mover para baixo",
-                disabled=index == len(items) - 1,
-                on_click=_move_item,
-                args=(index, 1),
-                width="stretch",
-            )
-            delete_col.button(
-                "",
-                icon=":material/delete:",
-                key=f"delete_{index}",
-                help="Apagar opção",
-                on_click=_remove_item,
-                args=(index,),
-                width="stretch",
-            )
+            with actions_col.container(
+                horizontal=True,
+                vertical_alignment="center",
+                wrap=False,
+                gap="xsmall",
+            ):
+                st.button(
+                    "",
+                    icon=":material/arrow_upward:",
+                    key=f"move_up_{index}",
+                    help="Mover para cima",
+                    disabled=index == 0,
+                    on_click=_move_item,
+                    args=(index, -1),
+                    size="small",
+                )
+                st.button(
+                    "",
+                    icon=":material/arrow_downward:",
+                    key=f"move_down_{index}",
+                    help="Mover para baixo",
+                    disabled=index == len(items) - 1,
+                    on_click=_move_item,
+                    args=(index, 1),
+                    size="small",
+                )
+                st.button(
+                    "",
+                    icon=":material/delete:",
+                    key=f"delete_{index}",
+                    help="Apagar opção",
+                    on_click=_remove_item,
+                    args=(index,),
+                    size="small",
+                )
     if animated_indices:
         st.session_state["animated_indices"] = []
 
@@ -877,63 +888,65 @@ def _render_wheel(items: list[str]) -> None:
 
 def _render_poster(items: list[str]) -> None:
     st.subheader("O teu cartaz")
-    with st.expander("Personalizar cartaz", expanded=True):
-        title_col, subtitle_col = st.columns(2)
-        title_col.text_input("Título principal", key="poster_title", max_chars=40)
-        subtitle_col.text_input("Linha complementar", key="poster_subtitle", max_chars=64)
+    with st.expander("Personalizar cartaz", expanded=False):
+        with st.expander("Texto e letras", expanded=False):
+            title_col, subtitle_col = st.columns(2)
+            title_col.text_input("Título principal", key="poster_title", max_chars=40)
+            subtitle_col.text_input("Linha complementar", key="poster_subtitle", max_chars=64)
 
-        palette_col, font_col, style_col = st.columns(3)
-        background_choice = palette_col.selectbox(
-            "Fundo",
-            [*BACKGROUND_PRESETS, "Personalizada"],
-            key="poster_background",
-        )
-        font_col.selectbox("Tipo de letra", list(FONT_PATHS), key="poster_font")
-        style_col.selectbox(
-            "Estilo",
-            ["Póster", "Recibo", "Cassete", "Festival", "Capa de álbum", "Minimalista"],
-            key="poster_style",
-            on_change=_reset_poster_width,
-            help="Ao mudar de estilo, a largura volta ao valor predefinido desse estilo.",
-        )
-        background = (
-            st.color_picker("Cor de fundo personalizada", key="poster_custom_background")
-            if background_choice == "Personalizada"
-            else BACKGROUND_PRESETS[background_choice]
-        )
+            st.selectbox("Tipo de letra", list(FONT_PATHS), key="poster_font")
+            size_col, title_size_col = st.columns(2, vertical_alignment="bottom")
+            size_col.slider("Tamanho do texto", 20, 60, key="poster_size")
+            title_size_col.slider("Tamanho do título", 24, 120, key="poster_title_size")
+            st.toggle("Texto a negrito", key="poster_bold")
 
-        size_col, title_size_col, width_col = st.columns(3, vertical_alignment="bottom")
-        size_col.slider("Tamanho do texto", 20, 60, key="poster_size")
-        title_size_col.slider("Tamanho do título", 24, 120, key="poster_title_size")
-        width_col.slider("Largura da imagem (px)", 600, 1600, step=20, key="poster_width")
+        with st.expander("Cores", expanded=False):
+            background_choice = st.selectbox(
+                "Fundo",
+                [*BACKGROUND_PRESETS, "Personalizada"],
+                key="poster_background",
+            )
+            background = (
+                st.color_picker("Cor de fundo personalizada", key="poster_custom_background")
+                if background_choice == "Personalizada"
+                else BACKGROUND_PRESETS[background_choice]
+            )
+            text_col, accent_col = st.columns(2, vertical_alignment="bottom")
+            text_col.color_picker("Cor do texto", key="poster_text_color")
+            accent_col.color_picker("Cor de destaque", key="poster_accent_color")
 
-        text_col, accent_col = st.columns(2, vertical_alignment="bottom")
-        text_col.color_picker("Cor do texto", key="poster_text_color")
-        accent_col.color_picker("Cor de destaque", key="poster_accent_color")
+        with st.expander("Estilo e disposição", expanded=False):
+            st.selectbox(
+                "Estilo",
+                ["Póster", "Recibo", "Cassete", "Festival", "Capa de álbum", "Minimalista"],
+                key="poster_style",
+                on_change=_reset_poster_width,
+                help="Ao mudar de estilo, a largura volta ao valor predefinido desse estilo.",
+            )
+            st.slider("Largura da imagem (px)", 600, 1600, step=20, key="poster_width")
+            alignment_col, density_col = st.columns(2)
+            alignment_col.segmented_control(
+                "Alinhamento da lista",
+                ["Esquerda", "Centro", "Direita"],
+                key="poster_alignment",
+                required=True,
+            )
+            density_col.segmented_control(
+                "Espaçamento",
+                ["Compacto", "Confortável", "Espaçado"],
+                key="poster_density",
+                required=True,
+            )
+            st.segmented_control(
+                "Nº de colunas",
+                [1, 2, 3],
+                key="poster_columns",
+                required=True,
+            )
 
-        alignment_col, density_col, columns_col = st.columns(3)
-        alignment_col.segmented_control(
-            "Alinhamento da lista",
-            ["Esquerda", "Centro", "Direita"],
-            key="poster_alignment",
-            required=True,
-        )
-        density_col.segmented_control(
-            "Espaçamento",
-            ["Compacto", "Confortável", "Espaçado"],
-            key="poster_density",
-            required=True,
-        )
-        columns_col.segmented_control(
-            "Nº de colunas",
-            [1, 2, 3],
-            key="poster_columns",
-            required=True,
-        )
-        bold_col, numbers_col, footer_col = st.columns(3)
-        bold_col.toggle("Texto a negrito", key="poster_bold")
-        numbers_col.toggle("Mostrar numeração", key="poster_numbering")
-        footer_col.toggle("Mostrar assinatura", key="poster_footer")
+        with st.expander("Elementos do cartaz", expanded=False):
+            st.toggle("Mostrar numeração", key="poster_numbering")
+            st.toggle("Mostrar assinatura", key="poster_footer")
 
     poster = create_poster(
         items,
